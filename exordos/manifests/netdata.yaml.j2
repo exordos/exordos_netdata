@@ -1,0 +1,166 @@
+name: netdata
+tags:
+- user
+description: Real-time per-second metrics, logs, traces and flows monitoring with built-in ML anomaly detection and a local web dashboard.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.0.0
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+resources:
+  $core.compute.nodes:
+    netdata_node:
+      name: netdata
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $netdata.imports.$var_default_cores:value
+      ram: $netdata.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.netdata }}"
+          label: root
+        - size: $core.vs.variables.$netdata_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    netdata_realm_ingress_ipv4:
+      name: netdata_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    netdata_realm_public_scheme:
+      name: netdata_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    netdata_data_disk_size:
+      name: netdata_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    netdata_realm_ingress_ipv4:
+      name: netdata_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$netdata_realm_ingress_ipv4:uuid
+      value: 10.20.0.2
+    netdata_realm_public_scheme:
+      name: netdata_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$netdata_realm_public_scheme:uuid
+      value: https
+    netdata_data_disk_size:
+      name: netdata data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$netdata_data_disk_size:uuid
+  $core.config.configs:
+    netdata_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/netdata/netdata.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$netdata_node:uuid
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_netdata-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain the agent's dashboard and REST API are reached on; the address the realm publishes is available as EXORDOS_PUBLIC_URL.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Daemon log level (debug, info, err, alert). Left unset on purpose: an empty NETDATA_LOG_LEVEL= is a value, not unset, and the daemon's built-in default is info. A deployer who wants another level adds the line.
+          # Switched off (the plan's dependencies): Netdata Cloud (app.netdata.cloud) claiming.
+          # NETDATA_CLAIM_TOKEN, NETDATA_CLAIM_URL, NETDATA_CLAIM_ROOMS: left unset - the agent only connects to Cloud when claimed, and it is not.
+          # Switched off (the plan's dependencies): Netdata anonymous usage statistics.
+          DISABLE_TELEMETRY=1
+          # Off by default, no setting to unset (the plan's dependencies): streaming parent ([stream] enabled = no), metric exporters ([exporting:global] enabled = no), alert notification endpoints (unconfigured in health_alarm_notify.conf), S3 log offload (off). Local health alerting and the alert log keep working.
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$netdata_realm_public_scheme:value}://{$core.dns.domains.records.$netdata_dns:full_name}'
+          "
+  $core.em.services:
+    netdata_netdata:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: netdata-netdata
+      path: /opt/netdata/exordos/images/run.sh . /usr/sbin/netdata -D -u netdata
+      user: root
+      target:
+        kind: node
+        node: $core.compute.nodes.$netdata_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $netdata.imports.$core_lb.backend_pools:
+    netdata_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $netdata.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$netdata_node:default_network:ipv4
+        port: 19999
+        weight: 1
+  $core.dns.domains.records:
+    netdata_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: netdata
+        address: $core.vs.variables.$netdata_realm_ingress_ipv4:value
+  $netdata.imports.$core_lb.vhosts:
+    netdata_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $netdata.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$netdata_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$netdata_http.routes:
+    netdata_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$netdata_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$netdata_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+exports:
+  var_netdata_realm_ingress_ipv4:
+    link: $core.vs.variables.$netdata_realm_ingress_ipv4
+  var_netdata_realm_public_scheme:
+    link: $core.vs.variables.$netdata_realm_public_scheme
+  elementizer_publication_pool_netdata_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$netdata_ui_pool
